@@ -242,6 +242,10 @@
   .landing-progress-link{margin-top:26px;font-size:13.5px;display:flex;gap:10px;flex-wrap:wrap;justify-content:center;}
   .landing-pill{cursor:pointer;border:1.5px solid var(--line);background:var(--panel);color:var(--text);padding:9px 16px;border-radius:999px;font-weight:600;font-size:13.5px;font-family:'Figtree',system-ui,sans-serif;transition:transform .12s,border-color .12s;}
   .landing-pill:hover{transform:translateY(-2px);border-color:var(--cielo);}
+  .perfil-switch{display:flex;gap:4px;justify-content:center;margin:4px auto 14px;padding:4px;border:1.5px solid var(--line);border-radius:999px;background:var(--panel);width:max-content;max-width:100%;}
+  .perfil-opt{cursor:pointer;border:0;background:transparent;color:var(--text);opacity:.7;padding:8px 16px;border-radius:999px;font-weight:700;font-size:13.5px;font-family:'Figtree',system-ui,sans-serif;transition:background .15s,opacity .15s;}
+  .perfil-opt:hover{opacity:1;}
+  .perfil-opt.on{background:var(--cielo);color:#06213a;opacity:1;}
   .landing-sep{display:none;}
 
   /* ---------- estado del concurso ---------- */

@@ -1,8 +1,8 @@
 /* Oficina · service worker: funciona sin internet y avisa cuando hay versión nueva */
-const VERSION = 'oficina-1.0.0';
+const VERSION = 'oficina-1.1.0';
 const SHELL = [
   './', './index.html', './manifest.webmanifest', './css/app.css',
-  './js/datos-casos.js', './js/datos-actividades.js', './js/app.js',
+  './js/datos-casos.js', './js/datos-actividades.js', './js/datos-casos-ef.js', './js/datos-actividades-ef.js', './js/app.js',
   './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png', './icons/favicon-32.png'
 ];
 const FONTS = 'oficina-fuentes';

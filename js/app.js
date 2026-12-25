@@ -11,7 +11,7 @@ let history = {};
 let historyLoaded = false;
 
 let cfg = {
-  areas: new Set(Object.keys(AREAS)),
+  areas: new Set(),
   diffs: new Set(["B","I","A"]),
   mode: "estudio",
   count: 10,
@@ -33,6 +33,52 @@ function storeSet(key, value){
   memStore[key] = value;
   try{ window.localStorage.setItem(key, value); return true; }catch(e){ return false; }
 }
+
+/* ---------------------------------------------------------------
+   PERFIL DE ÁREA: Ciencias Sociales o Educación Física.
+   Cada perfil ve sus casos disciplinares; normativa, convivencia,
+   gestión, evaluación, cuantitativo y competencias comportamentales
+   son comunes.
+--------------------------------------------------------------- */
+const PERFILES = {
+  cs: {nombre:'Ciencias Sociales', sigla:'CS'},
+  ef: {nombre:'Educación Física', sigla:'EF', largo:'Educación Física, Recreación y Deporte'}
+};
+// Casos comunes cuyo contenido es propio de Sociales: no se muestran en EF
+const EXCLUIR_EN_EF = ['si3','cb4','conv5','cu4','adm2','com1','ga5'];
+let perfil = storeGet('oficina_perfil_v1')==='ef' ? 'ef' : 'cs';
+let AREAS = AREAS_CS, Q = Q_CS;
+const PERF = ()=>PERFILES[perfil];
+function construirPerfil(){
+  if(perfil==='ef'){
+    AREAS = Object.assign({}, AREAS_EF);
+    AREAS_COMUNES.forEach(k=>{ AREAS[k] = AREAS_CS[k]; });
+    const comunes = Q_CS.filter(q=>AREAS_COMUNES.includes(q.area) && !EXCLUIR_EN_EF.includes(q.id)
+        && (q.area!=='pedagogia' || PEDAGOGIA_COMUN.includes(q.id)))
+      .map(q=>JSON.parse(JSON.stringify(q).replace(/Ciencias Sociales/g,'Educación Física')));
+    Q = Q_EF.concat(comunes);
+  } else { AREAS = AREAS_CS; Q = Q_CS; }
+  cfg.areas = new Set(Object.keys(AREAS));
+}
+function cambiarPerfil(p){
+  if(p===perfil || !PERFILES[p]) return;
+  perfil = p; storeSet('oficina_perfil_v1', p);
+  construirPerfil();
+  if(session && session.timerHandle) clearInterval(session.timerHandle);
+  session = null; ronda = null; actScreen = null; screen = 'landing';
+  render();
+  toast('Perfil: '+PERF().nombre, 'Casos y actividades ajustados a tu área.', ICON.check);
+}
+function actividadesMeta(){
+  if(perfil!=='ef') return ACTIVIDADES_META;
+  const sub = {5:"Estilos de enseñanza, modelos didácticos y competencias del área (MEN 2010 y 2022)",
+               6:"Situación de aula + desempeño de las Orientaciones 2022 + competencia comportamental",
+               7:"Completa textos sobre la ley y los referentes del área"};
+  return ACTIVIDADES_META.filter(a=>a.id!==2).map(a=> sub[a.id] ? Object.assign({}, a, {sub:sub[a.id]}) : a);
+}
+// Las actividades con contenido propio (5, 6, 7) llevan progreso aparte en EF
+function actKey(id){ return (perfil==='ef' && [5,6,7].includes(id)) ? 'ef'+id : id; }
+function actHechas(){ return actividadesMeta().filter(a=>actProgress[actKey(a.id)]).length; }
 /* ---------------------------------------------------------------
    GAMIFICACIÓN: XP, niveles, rachas, insignias, efectos y sonido
 --------------------------------------------------------------- */
@@ -292,7 +338,7 @@ function afterRender(){
    Fallar → vuelve mañana. Acertar → el intervalo crece:
    1, 3, 7, 16 y 35 días. Un acierto a la primera salta a 7 días.
 --------------------------------------------------------------- */
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.1.0';
 const SRS_INT = [0,1,3,7,16,35];
 function addDays(n, from){ const d = from ? new Date(from+'T12:00:00') : new Date(); d.setDate(d.getDate()+n); return todayStr(d); }
 function isDue(s){ return !!(s && s.due && s.due <= todayStr()); }
@@ -336,7 +382,7 @@ function startRepaso(){
    RESPALDO DEL PROGRESO
 --------------------------------------------------------------- */
 const BACKUP_KEYS = ['expediente_historial_areas_v2','expediente_actividades_progreso_v1','expediente_gamificacion_v1',
-  'oficina_srs_casos_v1','oficina_items_v1','oficina_act_stats_v1'];
+  'oficina_srs_casos_v1','oficina_items_v1','oficina_act_stats_v1','oficina_perfil_v1'];
 function exportBackup(){
   const data = {app:'oficina', version:APP_VERSION, fecha:new Date().toISOString(), datos:{}};
   BACKUP_KEYS.forEach(k=>{ const v = storeGet(k); if(v!==null) data.datos[k] = v; });
@@ -362,6 +408,7 @@ function importBackup(file){
       const data = JSON.parse(reader.result);
       if(data.app!=='oficina' || typeof data.datos!=='object') throw new Error('formato');
       Object.entries(data.datos).forEach(([k,v])=>{ if(BACKUP_KEYS.includes(k) && typeof v==='string') storeSet(k, v); });
+      perfil = storeGet('oficina_perfil_v1')==='ef' ? 'ef' : 'cs'; construirPerfil();
       loadGam(); loadSrs(); loadHistory(); loadActProgress();
       toast('Progreso restaurado', `Respaldo del ${data.fecha.slice(0,10)}`, ICON.check);
     }catch(e){
@@ -565,7 +612,7 @@ function render(){
 
 function repasoHtml(){
   const venc = casosVencidos().length;
-  const actDue = ACTIVIDADES_META.reduce((n,a)=>n+actDueCount(a.id),0);
+  const actDue = actividadesMeta().reduce((n,a)=>n+actDueCount(a.id),0);
   if(venc){
     return `<div class="repaso-card due">
       <div class="rp-num">${venc}</div>
@@ -580,12 +627,15 @@ function repasoHtml(){
 
 function renderLanding(){
   const L = levelInfo(), days = activeDayStreak(), got = Object.keys(gam.badges).length;
-  const actDone = Object.keys(actProgress).length;
+  const actDone = actHechas();
   return `
   <div class="landing">
     <div class="landing-title">
-      <div class="landing-eyebrow">Sistema de preparación · Ciencias Sociales</div>
+      <div class="landing-eyebrow">Sistema de preparación · ${PERF().nombre}</div>
       <h1>CONCURSO DOCENTE 2026<br><span>«OFICINA»</span></h1>
+    </div>
+    <div class="perfil-switch" role="group" aria-label="Área del concurso">
+      ${Object.entries(PERFILES).map(([k,p])=>`<button class="perfil-opt ${perfil===k?'on':''}" data-perfil="${k}" aria-pressed="${perfil===k}">${p.nombre}</button>`).join('')}
     </div>
     <div class="ruta">${rutaSvg()}</div>
     <div class="ruta-caption">Nivel <b>${L.n}</b> · <b>${L.name}</b> — ${gam.xp} XP${L.next ? ` · te faltan ${L.toNext} para «${L.next.name}»` : ''}</div>
@@ -600,12 +650,12 @@ function renderLanding(){
       <button class="landing-btn" id="goToCasos">
         <span class="lb-tag">${Q.length} casos · nivel Saber</span>
         <span class="lb-title">Casos de análisis</span>
-        <span class="lb-sub">Lectura crítica, razonamiento cuantitativo, juicio situacional y fundamentación normativa. Cada acierto suma XP y alarga tu racha.</span>
+        <span class="lb-sub">${perfil==='ef' ? 'Didáctica de la educación física, desarrollo motor, salud, deporte escolar, inclusión y normativa del área, más los casos comunes del concurso.' : 'Lectura crítica, razonamiento cuantitativo, juicio situacional y fundamentación normativa.'} Cada acierto suma XP y alarga tu racha.</span>
       </button>
       <button class="landing-btn ghost" id="goToActividades">
-        <span class="lb-tag">${ACTIVIDADES_META.length} actividades · ${actDone} hechas</span>
+        <span class="lb-tag">${actividadesMeta().length} actividades · ${actDone} hechas</span>
         <span class="lb-title">Actividades conceptuales y de conocimiento</span>
-        <span class="lb-sub">Simulador de decisiones, laboratorio de fuentes, tarjetas de memoria y más.</span>
+        <span class="lb-sub">Simulador de decisiones, ${perfil==='ef' ? 'organizador normativo' : 'laboratorio de fuentes'}, tarjetas de memoria y más.</span>
       </button>
     </div>
     <div class="landing-progress-link">
@@ -651,10 +701,12 @@ function pickFromPool(pool, n, prefix){
   return [...due, ...unseen, ...rest].slice(0, n);
 }
 const ACT_PREFIX = {1:'a1:',2:'a2:',3:'a3:',5:'a5:',6:'a6:',7:'a7:'};
-const ACT_POOL = ()=>({1:BANCO_ARBOLES,2:BANCO_FRAGMENTOS,3:BANCO_NORM,5:BANCO_TARJETAS,6:BANCO_TRIOS,7:BANCO_TEXTOS});
+const ACT_POOL = ()=> perfil==='ef'
+  ? {1:BANCO_ARBOLES,2:[],3:BANCO_NORM,5:BANCO_TARJETAS_EF,6:BANCO_TRIOS_EF,7:[TEXTO_EF].concat(BANCO_TEXTOS.filter(t=>t.id!=='tx-lineamientos'))}
+  : {1:BANCO_ARBOLES,2:BANCO_FRAGMENTOS,3:BANCO_NORM,5:BANCO_TARJETAS,6:BANCO_TRIOS,7:BANCO_TEXTOS};
 function actDueCount(id){
   const pre = ACT_PREFIX[id]; if(!pre) return 0;
-  return ACT_POOL()[id].filter(it=>isDue(itemSrs[pre+it.id])).length;
+  return (ACT_POOL()[id]||[]).filter(it=>isDue(itemSrs[pre+it.id])).length;
 }
 function actItemResult(id, itemId, ok){ srsUpdate(itemSrs, ACT_PREFIX[id]+itemId, ok); saveItemSrs(); }
 
@@ -667,9 +719,9 @@ function finishRonda(id, pct){
   actStats[id] = st; saveActStats();
   const at = {x:window.innerWidth/2, y:window.innerHeight/2.6};
   let xp;
-  if(!actProgress[id]){
-    actProgress[id] = true; saveActProgress(); xp = 60;
-    if(Object.keys(actProgress).length >= ACTIVIDADES_META.length) unlockBadge('taller');
+  if(!actProgress[actKey(id)]){
+    actProgress[actKey(id)] = true; saveActProgress(); xp = 60;
+    if(actHechas() >= actividadesMeta().length) unlockBadge('taller');
   } else xp = 15 + Math.round(25*pct);
   ronda.xp = xp;
   award(xp, at, 'ronda terminada');
@@ -703,35 +755,35 @@ function newRonda(id){
   }
   if(id===4){ ronda = Object.assign({id, idx:0, choice:null, results:[]}, genTaller()); }
   if(id===5){
-    ronda = {id, deck:pickFromPool(BANCO_TARJETAS, 5, 'a5:'), idx:0, flip:false, known:{}};
+    ronda = {id, deck:pickFromPool(ACT_POOL()[5], 5, 'a5:'), idx:0, flip:false, known:{}};
   }
   if(id===6){
-    const ordered = pickFromPool(BANCO_TRIOS, BANCO_TRIOS.length, 'a6:');
+    const ordered = pickFromPool(ACT_POOL()[6], ACT_POOL()[6].length, 'a6:');
     const chosen=[], used=new Set();
     for(const t of ordered){ if(!used.has(t.c)){ chosen.push(t); used.add(t.c); } if(chosen.length===4) break; }
     ronda = {id, trios:chosen, optB:shuffleArr(chosen.map((t,i)=>i)), optC:shuffleArr(chosen.map((t,i)=>i)), sel:{}, checked:false};
   }
   if(id===7){
-    const tx = pickFromPool(BANCO_TEXTOS, 1, 'a7:')[0];
+    const tx = pickFromPool(ACT_POOL()[7], 1, 'a7:')[0];
     ronda = {id, tx, answers:{}, checked:false};
   }
 }
 
 /* ---------- vistas ---------- */
 function renderActividadesHub(){
-  const doneCount = Object.keys(actProgress).length;
-  const cards = ACTIVIDADES_META.map(a=>{
+  const doneCount = actHechas();
+  const cards = actividadesMeta().map(a=>{
     const st = actStats[a.id], due = actDueCount(a.id);
     const meta = st ? `${st.rondas} ${st.rondas===1?'ronda':'rondas'} · último ${st.ultimo}% · mejor ${st.mejor}%` : 'Sin rondas todavía';
     const tag = due ? `<span class="act-tag due">${due} para repasar</span>` : (st && st.ultimo<80 ? '<span class="act-tag">Repítela</span>' : '');
     return `
-    <div class="act-card ${actProgress[a.id]?'done':''}" data-open-act="${a.id}" role="button" tabindex="0">
-      <div class="act-num">${actProgress[a.id]?'✓':a.id}</div>
+    <div class="act-card ${actProgress[actKey(a.id)]?'done':''}" data-open-act="${a.id}" role="button" tabindex="0">
+      <div class="act-num">${actProgress[actKey(a.id)]?'✓':a.id}</div>
       <div><div class="act-title">${a.title} ${tag}</div><div class="act-sub">${a.sub}</div><div class="act-meta">${meta}</div></div>
     </div>`;
   }).join('');
   return `<div class="card"><h3>Actividades conceptuales y de conocimiento</h3>
-    <div class="sub">${doneCount}/7 completadas · cada ronda trae elementos distintos</div>
+    <div class="sub">${doneCount}/${actividadesMeta().length} completadas · cada ronda trae elementos distintos</div>
     <div class="act-grid">${cards}</div></div>`;
 }
 function renderActividadDetalle(){
@@ -921,20 +973,20 @@ function renderTriangulacion(){
     let fb = '';
     if(R.checked){
       const bOk = s.b==i, cOk = s.c==i;
-      fb = `<div class="tri-fb"><span class="${bOk?'ok':'bad'}">${bOk?'✓':'✗'} Estándar</span> <span class="${cOk?'ok':'bad'}">${cOk?'✓':'✗'} Competencia</span>
+      fb = `<div class="tri-fb"><span class="${bOk?'ok':'bad'}">${bOk?'✓':'✗'} ${perfil==='ef'?'Desempeño':'Estándar'}</span> <span class="${cOk?'ok':'bad'}">${cOk?'✓':'✗'} Competencia</span>
         ${bOk&&cOk?'':`<div class="no-data">Correcto: ${t.b} — <b>${t.c}</b></div>`}</div>`;
     }
     return `<div class="tri-row">
       <div class="tri-a"><span class="k">${i+1}</span> ${t.a}</div>
       <div class="tri-selects">
-        <select data-tri-b="${i}" ${R.checked?'disabled':''} aria-label="Estándar"><option value="">— Estándar que se trabaja —</option>${bOpts}</select>
+        <select data-tri-b="${i}" ${R.checked?'disabled':''} aria-label="${perfil==='ef'?'Desempeño':'Estándar'}"><option value="">— ${perfil==='ef'?'Desempeño que se trabaja':'Estándar que se trabaja'} —</option>${bOpts}</select>
         <select data-tri-c="${i}" ${R.checked?'disabled':''} aria-label="Competencia"><option value="">— Competencia del docente —</option>${cOpts}</select>
       </div>${fb}</div>`;
   }).join('');
   const all = R.trios.every((_,i)=>R.sel[i] && R.sel[i].b!==undefined && R.sel[i].c!==undefined);
   return `
   <div class="sub">matriz de triangulación pedagógica</div>
-  <p class="hint">Para cada situación, elige el estándar que se trabaja y la competencia comportamental que demuestra el docente (Resolución 3842).</p>
+  <p class="hint">Para cada situación, elige ${perfil==='ef'?'el desempeño de las Orientaciones curriculares 2022':'el estándar'} que se trabaja y la competencia comportamental que demuestra el docente (Resolución 3842).</p>
   <div class="tri-rows">${rows}</div>
   ${R.checked ? rondaResumen(6) : `<button class="btn" id="triCheck" ${all?'':'disabled'}>Verificar</button>`}`;
 }
@@ -1087,39 +1139,42 @@ function masthead(){
   if(screen === 'actividades'){
     return `
     <div class="masthead">
-      <div class="stamp">EXPEDIENTE<br>CS · 2026<br>ACTIVIDADES</div>
-      <div class="eyebrow"><span id="backLanding" class="back-link">← Portada</span> · Concurso Docente 2026 — CNSC · Área: Ciencias Sociales</div>
+      <div class="stamp">EXPEDIENTE<br>${PERF().sigla} · 2026<br>ACTIVIDADES</div>
+      <div class="eyebrow"><span id="backLanding" class="back-link">← Portada</span> · Concurso Docente 2026 — CNSC · Área: ${PERF().nombre}</div>
       <h1>Actividades conceptuales y de conocimiento</h1>
-      <p>Simulador de decisiones, laboratorio de fuentes, organizador normativo, taller de gestión académica, tarjetas de memoria, matriz de triangulación pedagógica y reconstrucción normativa.</p>
+      <p>Simulador de decisiones, ${perfil==='ef'?'':'laboratorio de fuentes, '}organizador normativo, taller de gestión académica, tarjetas de memoria, matriz de triangulación pedagógica y reconstrucción normativa.</p>
     </div>`;
   }
   if(screen === 'estado'){
     return `
     <div class="masthead">
-      <div class="stamp">EXPEDIENTE<br>CS · 2026<br>CONVOCATORIA</div>
+      <div class="stamp">EXPEDIENTE<br>${PERF().sigla} · 2026<br>CONVOCATORIA</div>
       <div class="eyebrow"><span id="backLanding" class="back-link">← Portada</span> · Concurso Docente 2026-27 — CNSC</div>
       <h1>Estado del concurso</h1>
-      <p>Cronograma, etapas, oferta y requisitos de título para Ciencias Sociales. Cada dato indica si está confirmado o es todavía una proyección, y de dónde sale.</p>
+      <p>Cronograma, etapas, oferta y requisitos de título para ${PERF().nombre}. Cada dato indica si está confirmado o es todavía una proyección, y de dónde sale.</p>
     </div>`;
   }
   if(screen === 'progreso'){
     return `
     <div class="masthead">
-      <div class="stamp">EXPEDIENTE<br>CS · 2026<br>MI PROGRESO</div>
-      <div class="eyebrow"><span id="backLanding" class="back-link">← Portada</span> · Concurso Docente 2026 — CNSC · Área: Ciencias Sociales</div>
+      <div class="stamp">EXPEDIENTE<br>${PERF().sigla} · 2026<br>MI PROGRESO</div>
+      <div class="eyebrow"><span id="backLanding" class="back-link">← Portada</span> · Concurso Docente 2026 — CNSC · Área: ${PERF().nombre}</div>
       <h1>Mi progreso general</h1>
       <p>Vista conjunta de tu dominio por competencia en los casos de análisis y de los módulos completados en Actividades conceptuales.</p>
     </div>`;
   }
   return `
   <div class="masthead">
-    <div class="stamp">EXPEDIENTE<br>CS · 2026<br>NIVEL SABER</div>
-    <div class="eyebrow"><span id="backLanding" class="back-link">← Portada</span> · Concurso Docente 2026 — CNSC · Área: Ciencias Sociales</div>
+    <div class="stamp">EXPEDIENTE<br>${PERF().sigla} · 2026<br>NIVEL SABER</div>
+    <div class="eyebrow"><span id="backLanding" class="back-link">← Portada</span> · Concurso Docente 2026 — CNSC · Área: ${PERF().nombre}</div>
     <h1>Sala de preparación — casos de análisis avanzado</h1>
-    <p>Casos tipo Saber: lectura crítica con fuentes cruzadas, razonamiento cuantitativo aplicado a gestión escolar, juicio situacional docente y fundamentación legal-normativa aplicada. Todas las opciones exigen lectura completa: la longitud del texto no indica cuál es correcta.</p>
+    <p>Casos tipo Saber: ${perfil==='ef'?'didáctica y referentes de la educación física, salud y seguridad en clase, deporte escolar, inclusión,':'lectura crítica con fuentes cruzadas,'} razonamiento cuantitativo aplicado a gestión escolar, juicio situacional docente y fundamentación legal-normativa aplicada. Todas las opciones exigen lectura completa: la longitud del texto no indica cuál es correcta.</p>
   </div>`;
 }
 function disclaimer(){
+  if(screen === 'actividades' && perfil==='ef'){
+    return `<div class="disclaimer"><b>Nota:</b> las tarjetas, la matriz y el texto de Educación Física se construyeron con las Orientaciones pedagógicas del MEN (2010, Documento 15), las Orientaciones curriculares de Educación Física, Recreación y Deporte (MEN, 2022) y las Leyes 115, 181 y 934; los desempeños de la matriz son citas literales del documento de 2022. Simulador, organizador normativo y taller cuantitativo son comunes a todas las áreas. No son parte de una prueba oficial ni sustituyen la Guía de Orientación del ICFES/CNSC.</div>`;
+  }
   if(screen === 'actividades'){
     return `<div class="disclaimer"><b>Nota:</b> estas actividades son ejercicios propios de repaso conceptual, construidos a partir de los Estándares y el Manual de Funciones que subiste; la Ley 1620 de 2013, el Decreto 1965 de 2013 y los DBA de grados 1° a 8° se contrastaron con el texto oficial; los DBA de 9° a 11° siguen pendientes de verificación. No son parte de una prueba oficial ni sustituyen la Guía de Orientación del ICFES/CNSC.</div>`;
   }
@@ -1158,6 +1213,10 @@ const TITULOS_CS = {
   lic:["Ciencias sociales","Historia","Geografía","Filosofía","Educación básica con énfasis en ciencias sociales","Educación comunitaria","Pedagogía y sociales","Educación con énfasis o especialidad en ciencias sociales","Etnoeducación","Ciencias económicas y políticas","Humanidades","Estudios sociales y humanos","Educación para la democracia","Pedagogía y/o didáctica de las ciencias sociales"],
   prof:["Sociología","Geografía","Historia","Ciencias sociales","Ciencias políticas","Artes liberales en ciencias sociales","Filosofía","Antropología","Arqueología","Estudios políticos y resolución de conflictos","Estudios políticos","Trabajo social"]
 };
+const TITULOS_EF = {
+  lic:["Educación física","Deporte","Recreación","Cultura física","Educación básica con énfasis en educación física, recreación y/o deporte","Pedagogía y didáctica de la educación física, recreación y deporte","Ciencias del deporte y la educación física","Educación básica y media vocacional, área educación física, recreación y deportes"],
+  prof:["Actividad física y deporte","Ciencias del deporte","Cultura física y deporte","Deporte","Deportología","Educación física","Entrenamiento deportivo o administración deportiva"]
+};
 function badge(e){
   const L={confirmado:"Confirmado",proyectado:"Proyectado",pendiente:"Pendiente"};
   return `<span class="est-badge ${e}">${L[e]}</span>`;
@@ -1172,8 +1231,9 @@ function renderEstado(){
       <div class="est-what">${badge(c.estado)} ${c.que} ${srcLinks(c.src)}</div>
     </div>`).join('');
   const etapas = ESTADO_ETAPAS.map(e=>`<div class="est-stage"><div class="est-stage-t">${e.t}</div><div class="est-stage-d">${e.d}</div></div>`).join('');
-  const lic = TITULOS_CS.lic.map(t=>`<li>Licenciatura en ${t.charAt(0).toLowerCase()+t.slice(1)}</li>`).join('');
-  const prof = TITULOS_CS.prof.map(t=>`<li>${t}</li>`).join('');
+  const TIT = perfil==='ef' ? TITULOS_EF : TITULOS_CS;
+  const lic = TIT.lic.map(t=>`<li>Licenciatura en ${t.charAt(0).toLowerCase()+t.slice(1)}</li>`).join('');
+  const prof = TIT.prof.map(t=>`<li>${t}</li>`).join('');
   const fuentes = ESTADO_FUENTES.map((f,i)=>`<li><a href="${f.u}" target="_blank" rel="noopener">[${i+1}] ${f.n}</a></li>`).join('');
   return `
   <div class="card">
@@ -1197,18 +1257,18 @@ function renderEstado(){
     <p class="est-note">Cargos: docentes de aula por área y nivel, docentes orientadores, rectores, coordinadores y directores rurales. Las vacantes preliminares se consultan en SIMO → «Proyectos de Acuerdo» → «Procesos de selección docentes y directivos docentes 2026 – población mayoritaria» ${srcLinks([3])}.</p>
   </div>
   <div class="card">
-    <h3>Títulos admitidos para Ciencias Sociales ${badge('confirmado')}</h3>
-    <div class="sub">Resolución 3842 de 2022, numeral 2.1.4.4 — docente de ciencias sociales, historia, geografía, constitución política y democracia</div>
+    <h3>Títulos admitidos para ${PERF().nombre} ${badge('confirmado')}</h3>
+    <div class="sub">${perfil==='ef' ? 'Resolución 3842 de 2022, numeral 2.1.4.16 — docente en educación física, recreación y deporte' : 'Resolución 3842 de 2022, numeral 2.1.4.4 — docente de ciencias sociales, historia, geografía, constitución política y democracia'}</div>
     <div class="est-cols">
       <div><div class="est-col-t">Licenciaturas</div><ul class="est-list">${lic}</ul></div>
       <div><div class="est-col-t">Títulos profesionales</div><ul class="est-list">${prof}</ul></div>
     </div>
-    <p class="est-note">Cargos vecinos en la misma resolución: <b>docente de filosofía</b> (2.1.4.19: licenciatura en filosofía, en educación con énfasis en filosofía, en ciencias sociales con profundización en filosofía o en teología; profesional en filosofía, teología o estudios en filosofía) y <b>docente de ciencias económicas y políticas</b> (2.1.4.18, que admite, entre otros, administración de negocios, pública o financiera, finanzas, economía y ciencia política). La prensa de junio de 2026 reporta una lista un poco distinta para Ciencias Sociales (incluye economía) ${srcLinks([4])}; la que manda es la del acuerdo definitivo. Los profesionales no licenciados deben acreditar formación pedagógica.</p>
+    ${perfil==='ef' ? `<p class="est-note">Lista tomada del Manual de Funciones (Resolución 3842 de 2022). La que manda es la del acuerdo definitivo de la convocatoria. Los profesionales no licenciados deben acreditar formación pedagógica.</p>` : `<p class="est-note">Cargos vecinos en la misma resolución: <b>docente de filosofía</b> (2.1.4.19: licenciatura en filosofía, en educación con énfasis en filosofía, en ciencias sociales con profundización en filosofía o en teología; profesional en filosofía, teología o estudios en filosofía) y <b>docente de ciencias económicas y políticas</b> (2.1.4.18, que admite, entre otros, administración de negocios, pública o financiera, finanzas, economía y ciencia política). La prensa de junio de 2026 reporta una lista un poco distinta para Ciencias Sociales (incluye economía) ${srcLinks([4])}; la que manda es la del acuerdo definitivo. Los profesionales no licenciados deben acreditar formación pedagógica.</p>`}
   </div>
   <div class="card">
     <h3>Qué hacer mientras tanto</h3>
     <ul class="est-todo">
-      <li>Revisa en SIMO las vacantes preliminares de Ciencias Sociales en tu entidad territorial.</li>
+      <li>Revisa en SIMO las vacantes preliminares de ${PERF().nombre} en tu entidad territorial.</li>
       <li>Reúne desde ya los soportes de valoración de antecedentes: títulos, actas de grado y certificados laborales con funciones y fechas.</li>
       <li>Usa el tiempo hasta el segundo semestre de 2027 para un plan por fases: diagnóstico con los casos de análisis, refuerzo de tus áreas débiles y simulacros con tiempo.</li>
       <li>Cuando el ICFES publique la Guía de Orientación, ajusta en el modo Examen el número de preguntas y la duración.</li>
@@ -1222,9 +1282,9 @@ function renderEstado(){
 }
 
 function renderProgreso(){
-  const actDoneCount = Object.keys(actProgress).length;
-  const actList = ACTIVIDADES_META.map(a=>{
-    const done = !!actProgress[a.id];
+  const actDoneCount = actHechas();
+  const actList = actividadesMeta().map(a=>{
+    const done = !!actProgress[actKey(a.id)];
     const st = actStats[a.id];
     return `<div class="prog-act-row"><span class="prog-act-status ${done?'ok':''}">${done?'✓':'○'}</span><span>${a.title}</span><span class="prog-act-meta">${st?`${st.rondas} ${st.rondas===1?'ronda':'rondas'} · mejor ${st.mejor}%`:''}</span></div>`;
   }).join('');
@@ -1255,7 +1315,7 @@ function renderProgreso(){
     <div>${competencyPanel()}</div>
     <div class="card">
       <h3>Actividades conceptuales y de conocimiento</h3>
-      <div class="sub">progreso: ${actDoneCount}/7 módulos completados</div>
+      <div class="sub">progreso: ${actDoneCount}/${actividadesMeta().length} módulos completados</div>
       <div class="prog-act-list">${actList}</div>
       <div style="margin-top:20px;display:flex;gap:10px;flex-wrap:wrap;">
         <button class="btn ghost" id="goToActividadesFromProgreso">Ir a Actividades</button>
@@ -1424,6 +1484,7 @@ function renderResumen(){
 function attachHandlers(){
   const goToCasos = document.getElementById('goToCasos');
   if(goToCasos) goToCasos.onclick = ()=>{ screen = 'inicio'; render(); };
+  document.querySelectorAll('[data-perfil]').forEach(b=>{ b.onclick = ()=>cambiarPerfil(b.dataset.perfil); });
   const goToActividades = document.getElementById('goToActividades');
   if(goToActividades) goToActividades.onclick = ()=>{ screen = 'actividades'; actScreen = null; ronda = null; render(); window.scrollTo(0,0); };
   attachActividadHandlers();
@@ -1475,6 +1536,7 @@ function attachHandlers(){
   const retryWeakBtn = document.getElementById('retryWeakBtn');
   if(retryWeakBtn) retryWeakBtn.onclick = ()=>{ const weak=weakestArea(); if(weak){ cfg.areas=new Set([weak]); cfg.diffs=new Set(["B","I","A"]); backToStart(); } };
 }
+construirPerfil();
 loadGam();
 loadSrs();
 loadHistory();

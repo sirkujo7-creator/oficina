@@ -1,5 +1,5 @@
 /* OFICINA · Banco de casos de análisis (nivel Saber) */
-const AREAS = {
+const AREAS_CS = {
   estandares:     {label:"Estándares Básicos de Ciencias Sociales (MEN)"},
   dba:            {label:"Derechos Básicos de Aprendizaje de Ciencias Sociales"},
   lectura_critica:{label:"Lectura crítica y articulación de fuentes"},
@@ -16,7 +16,7 @@ const AREAS = {
   comportamental: {label:"Competencias comportamentales (juicio situacional)"}
 };
 
-const Q = [
+const Q_CS = [
 {id:"lc1",
  area:"lectura_critica",
  d:"A",
